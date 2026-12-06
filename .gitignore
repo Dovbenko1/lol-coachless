@@ -1,0 +1,10 @@
+# Riot API key: never commit it
+riot_key.txt
+
+# local database (315 MB, too big for GitHub)
+meta_build.db
+meta_build.db-shm
+meta_build.db-wal
+
+__pycache__/
+*.pyc
