@@ -73,6 +73,13 @@ def match_list(lcu, n=NEW_GAMES, timeout=60):
     return ((data or {}).get("games") or {}).get("games") or [] if st == 200 and isinstance(data, dict) else []
 
 
+def is_practice(g):
+    """Тренировка, своя игра или игра с ботами: для статистики не годится. Clash клиент тоже называет
+    «своей» игрой, но это настоящий матч."""
+    queue = g.get("queueId") or 0
+    return 800 <= queue < 900 or (g.get("gameType") == "CUSTOM_GAME" and queue not in (700, 720))
+
+
 def newest_game(lcu):
     return max(match_list(lcu), key=lambda g: g.get("gameCreation", 0), default=None)
 
@@ -334,8 +341,12 @@ def timeline_stats(lcu, game_id, me, opp, team, foes):
 
 def analyze_game(lcu, game_id, my_pos="", goal=None, quiet=False, save=True):
     """Разбор матча: цифры, по минутам, сравнение с оппонентом, что получилось и советы.
-    Возвращает запись для истории ({} — ремейк, None — данных ещё нет). quiet=True — ничего не печатать."""
+    Возвращает запись для истории ({} — разбирать нечего, None — данных ещё нет). quiet=True — ничего не печатать."""
     st, g = lcu.get(f"/lol-match-history/v1/games/{game_id}", timeout=30)
+    if st == 200 and isinstance(g, dict) and is_practice(g):
+        if not quiet:
+            log("Тренировка, своя игра или игра с ботами — в статистику не идёт.")
+        return {}
     if st != 200 or not isinstance(g, dict) or len(g.get("participants", [])) < 2:
         return None
     dur = g.get("gameDuration", 0)
@@ -596,7 +607,7 @@ def backfill_history(lcu, games=None, pause=None, report=None):
         games = match_list(lcu, ALL_GAMES, 90)   # первый раз клиент грузит длинный список с сервера
     known = {r.get("id") for r in history.load() if r.get("v", 1) >= history.VERSION}
     todo = [g["gameId"] for g in sorted(games, key=lambda g: -g.get("gameCreation", 0))
-            if g.get("gameId") and g["gameId"] not in known and g.get("gameDuration", 0) >= 300]
+            if g.get("gameId") and g["gameId"] not in known and g.get("gameDuration", 0) >= 300 and not is_practice(g)]
     if todo:
         history.backup_once(BACKUP_DIR)
     batch, done, fails = [], 0, 0

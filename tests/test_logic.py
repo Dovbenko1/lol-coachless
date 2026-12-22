@@ -381,6 +381,16 @@ class ReviewTest(unittest.TestCase):
                 return 200, {"games": {"games": [d["game"]]}}
         return F()
 
+    def test_practice_and_bot_games_are_not_counted(self):
+        for queue, kind, want in ((420, "MATCHED_GAME", False), (900, "MATCHED_GAME", False), (850, "MATCHED_GAME", True),
+                                  (700, "CUSTOM_GAME", False), (3110, "CUSTOM_GAME", True), (3140, "CUSTOM_GAME", True)):
+            self.assertEqual(review.is_practice({"queueId": queue, "gameType": kind}), want, (queue, kind))
+        f = self.fake()
+        f.get("/games/")[1].update(queueId=3110, gameType="CUSTOM_GAME")
+        self.assertEqual(review.analyze_game(f, 1000001, quiet=True), {})
+        self.assertEqual(review.backfill_history(f), 0)
+        self.assertFalse(history.load())
+
     def test_real_game(self):
         r = review.analyze_game(self.fake(), 1000001, quiet=True)
         self.assertEqual((r["champ"], r["role"], r["win"], r["opp"], r["k"], r["d"], r["a"]),

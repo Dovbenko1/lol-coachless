@@ -654,7 +654,8 @@ def cmd_test(args):
 def cmd_last(args):
     lcu = need_client()
     n = int(args[0]) if args else 1
-    for g in sorted(review.match_list(lcu, max(n, review.NEW_GAMES)), key=lambda g: g.get("gameCreation", 0))[-n:]:
+    games = [g for g in review.match_list(lcu, max(n, review.NEW_GAMES)) if not review.is_practice(g)]
+    for g in sorted(games, key=lambda g: g.get("gameCreation", 0))[-n:]:
         review.analyze_game(lcu, g["gameId"])
 
 
