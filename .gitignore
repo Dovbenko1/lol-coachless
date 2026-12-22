@@ -8,3 +8,14 @@ meta_build.db-wal
 
 __pycache__/
 *.pyc
+*.tmp
+
+# created by the program on each computer
+settings.json
+ddragon_cache.json
+report.html
+meta_build.log*
+meta_build_history.json.broken
+backup/history-before-v2.json
+meta_build_cache.json
+backup/foreign-set *
