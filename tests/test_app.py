@@ -13,7 +13,9 @@ import client
 import coachless_import as app
 import history
 import live
+import settings
 import sources
+import voice
 
 ME = {"puuid": "me", "summonerId": 7}
 
@@ -143,6 +145,22 @@ class AppTest(unittest.TestCase):
         n = len(history.load())
         a.step()
         self.assertEqual(len(history.load()), n, "второй раз матч не разбираем")
+
+    def test_silent_by_default(self):
+        """Голос выключен: программа молчит, а время покупки предметов для разбора запоминает."""
+        self.assertFalse(settings.DEFAULTS["voice"])
+        a = self.app
+        a.cfg, a.voice = {**CFG}, voice.Voice(CFG["voice"])
+        a.step()
+        self.phase("ChampSelect")
+        self.select(stage="ban")
+        self.select(stage="pick")
+        self.phase("InProgress")
+        for t, items in ((200, ()), (240, ()), (290, (6672,))):
+            self.game.routes[("GET", "/liveclientdata/allgamedata")] = game(t, gold=3000, items=items)
+            self.assertEqual(a.step(), app.QUIET_POLL)
+        self.assertEqual(a.live.summary(), {"items": [[6672, 290]], "pinks": 0, "tips": 0})
+        self.assertIsNone(a.voice._thread, "синтезатор речи даже не запускался")
 
     def test_finished_game_is_found_while_match_list_is_stale(self):
         a, r = self.app, self.srv.routes

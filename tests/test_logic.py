@@ -85,9 +85,9 @@ class SettingsTest(unittest.TestCase):
     def test_wrong_types_fall_back(self):
         path = os.path.join(TMP, "s.json")
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"voice": "да", "voice_volume": 40, "pool": {"jungle": ["Zac"]}, "lost": 1}, f)
+            json.dump({"panel": "нет", "voice_volume": 40, "pool": {"jungle": ["Zac"]}, "lost": 1}, f)
         s = settings.load(path)
-        self.assertEqual((s["voice"], s["voice_volume"], s["pool"], "lost" in s), (True, 40, {"jungle": ["Zac"]}, False))
+        self.assertEqual((s["panel"], s["voice_volume"], s["pool"], "lost" in s), (True, 40, {"jungle": ["Zac"]}, False))
 
 
 class ClientWriteTest(unittest.TestCase):
@@ -222,13 +222,14 @@ class DraftTest(unittest.TestCase):
         self.assertNotIn(cid("Rammus"), {b["cid"] for b in tips["bans"]})
 
     def test_recorded_select(self):
-        """Запись с настоящего клиента: планы, бан Sion, затем наведение на Viego, Master Yi, Bel'Veth, Master Yi."""
+        """Запись с настоящего клиента: планы, бан Sion, наведение на Viego, Master Yi, Bel'Veth, Master Yi,
+        и он подтверждён."""
         rows = [(draft.parse_session(s), app.my_pick(s)) for s in load("select.json")]
-        self.assertEqual([st["intent"] for st, _ in rows], [0, 234, 234, 234, 234, 11, 200, 11])
-        self.assertEqual([st["ban_now"] for st, _ in rows], [False, False, True] + [False] * 5)
-        self.assertEqual([st["pick_now"] for st, _ in rows], [False] * 4 + [True] * 4)
-        self.assertEqual([st["banned"] for st, _ in rows], [()] * 3 + [(14,)] * 5)
-        self.assertEqual({p for _, p in rows}, {(0, "jungle")}, "наведение — ещё не выбор")
+        self.assertEqual([st["intent"] for st, _ in rows], [0, 234, 234, 234, 234, 11, 200, 11, 0])
+        self.assertEqual([st["ban_now"] for st, _ in rows], [False, False, True] + [False] * 6)
+        self.assertEqual([st["pick_now"] for st, _ in rows], [False] * 4 + [True] * 4 + [False])
+        self.assertEqual([st["banned"] for st, _ in rows], [()] * 3 + [(14,)] * 6)
+        self.assertEqual([p[0] for _, p in rows], [0] * 8 + [11], "наведение — ещё не выбор")
 
     def test_autofill_role_without_history(self):
         tips = self.suggest(role="top", stage="ban")

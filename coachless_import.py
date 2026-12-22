@@ -4,7 +4,7 @@ Meta Build — помощник для League of Legends.
 Следит за клиентом игры и помогает на каждом этапе:
   выбор чемпиона — кого взять и забанить (по твоей истории и статистике матчапов), руны, набор
                    предметов под состав команд, порядок прокачки, проверка заклинаний;
-  игра           — голосовые подсказки: объекты, золото, предметы, раскормленные враги;
+  игра           — молчит и не мешает, только запоминает, когда собраны предметы;
   после игры     — разбор матча, LP, стоп-правило, цель на следующую игру и отчёт за всё время.
 
 Данные: coachless.gg (билды), OP.GG (матчапы и мета), Riot Data Dragon, локальный API клиента.
@@ -16,7 +16,7 @@ Meta Build — помощник для League of Legends.
          python coachless_import.py --draft [роль]   твой пул и лучшие баны
          python coachless_import.py --last [N] | --stats [N] | --plan
          python coachless_import.py --check    проверить, что всё работает
-         python coachless_import.py --voice    послушать голос
+         python coachless_import.py --voice    послушать голос (по умолчанию он выключен)
          python coachless_import.py --test <championId> [position] [enemyId,…] [allyId,…]
 """
 import sys
@@ -42,6 +42,7 @@ except ImportError:
 
 RETRY_AFTER = 6           # секунд до повтора, если билд не загрузился
 IDLE_POLL, SELECT_POLL, GAME_POLL = 1.5, 0.8, 1.5   # как часто смотрим на клиент и игру
+QUIET_POLL = 5            # на игру, если голос выключен: нужно лишь время покупки предметов
 GAME_PHASE_EVERY = 6      # во время игры клиент почти не трогаем
 RESULT_WAIT = 240         # сколько ждать статистику матча после игры
 RESULT_POLL = 3           # как часто спрашивать, готова ли она
@@ -395,7 +396,7 @@ class App:
         if self.phase in IN_GAME:
             self.in_game, self.wait_since = True, 0
             self.live_step()
-            return GAME_POLL
+            return GAME_POLL if self.cfg["voice"] else QUIET_POLL
         if self.in_game:
             self.result_step()
             return RESULT_POLL
@@ -626,7 +627,7 @@ class App:
 # ---------------------------------------------------------------- запуск
 
 def single_instance():
-    """Две копии программы говорили бы одновременно и перезаписывали руны друг друга."""
+    """Две копии программы перезаписывали бы руны друг друга."""
     if sys.platform != "win32":
         return True
     import ctypes
@@ -765,7 +766,8 @@ def cmd_check(args):
     line("Data Dragon", lambda: f"патч {ddragon()['ver']}")
     line("coachless.gg", coachless_ok)
     line("OP.GG", lambda: f"мета по {sum(map(len, sources.opgg_meta().values()))} чемпионам на линиях")
-    line("Голос", voice_ok)
+    if settings.load(create=False)["voice"]:
+        line("Голос", voice_ok)
     out("  Всё работает.\n" if not bad else f"  Не работает: {', '.join(bad)}.\n")
 
 

@@ -1,10 +1,10 @@
 """
-Голосовые подсказки во время игры.
+Наблюдение за игрой: когда собраны предметы (для разбора) и, если включён голос, подсказки вслух.
 
 Источник — Live Client Data API: данные, которые сама игра официально отдаёт приложениям на этом
 компьютере (https://127.0.0.1:2999): твоё золото, предметы, счёт, события матча. Программа ничего не
 читает из памяти игры, не нажимает кнопки и не показывает то, чего не видно тебе самому.
-Игра обычно идёт на полный экран, поэтому подсказки звучат, а не рисуются поверх.
+По умолчанию голос выключен: программа молчит и ничего не рисует поверх игры.
 """
 import threading
 from collections import Counter
@@ -66,7 +66,7 @@ class Live:
     # ---- связь с игрой
 
     def poll(self):
-        """Один опрос игры: новые подсказки — голосом и в окно."""
+        """Один опрос игры; новые подсказки — голосом."""
         try:
             st, data = self.api.get("/liveclientdata/allgamedata", timeout=3)
         except (ConnectionError, OSError):
@@ -204,8 +204,13 @@ class Live:
         t = s["t"]
         if t < self.prev.get("t", 0) - 30:   # новая игра
             self.__init__(self.cfg, self.voice, self.builder, None, self.goal)
-        self.ask_build(s)
         self.track_items(s)
+        now = {"t": t, "gold": s["gold"], "items": s["items"], "dead": bool(s["me"].get("isDead")),
+               "deaths": (s["me"].get("scores") or {}).get("deaths", 0)}
+        if not self.cfg["voice"]:
+            self.prev = now
+            return []
+        self.ask_build(s)
         tips = []
         for name, on in (("objectives_tips", "say_objectives"), ("tempo_tips", "say_tempo"), ("coach_tips", "say_coach"),
                          ("fed_tips", "say_fed"), ("gold_tips", "say_gold"), ("ward_tips", "say_wards")):
@@ -214,8 +219,7 @@ class Live:
         # разовое событие (смерть, покупка) могло совпасть с более важной фразой — предложим ещё раз
         self.pending = [p for p in self.pending if p[3] >= t and p[1] not in self.said]
         tips += [p[:3] for p in self.pending]
-        self.prev = {"t": t, "gold": s["gold"], "items": s["items"], "dead": bool(s["me"].get("isDead")),
-                     "deaths": (s["me"].get("scores") or {}).get("deaths", 0)}
+        self.prev = now
         return self.choose(tips, t)
 
     def choose(self, tips, t):
