@@ -30,7 +30,7 @@ import history
 import review
 import settings
 import sources
-from lcu import LCU, ClientClosed
+from lcu import LCU, ClientClosed, actions
 from sources import ROLE_NAMES, ROLES, TIER_NAMES, champ_name, ddragon
 from util import log, log_error, mmss, out
 from voice import Voice
@@ -308,8 +308,13 @@ def my_cell(session):
 
 
 def my_pick(session):
+    """(мой чемпион, роль). Пока идёт мой ход, чемпион только наведён — это ещё не выбор: руны, предметы
+    и заклинания записываются лишь после подтверждения. В ARAM чемпион в руках сразу."""
     p = my_cell(session)
-    return p.get("championId") or 0, (p.get("assignedPosition") or "").lower()
+    choosing = not session.get("benchEnabled") and any(
+        a.get("actorCellId") == p.get("cellId") and a.get("type") == "pick" and a.get("isInProgress")
+        and not a.get("completed") for a in actions(session))
+    return 0 if choosing else p.get("championId") or 0, (p.get("assignedPosition") or "").lower()
 
 
 # ---------------------------------------------------------------- программа

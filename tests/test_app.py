@@ -94,9 +94,10 @@ class AppTest(unittest.TestCase):
         self.assertTrue(a.panel.last("draft")["bans"])
         self.select(stage="pick", enemies=cid("Rammus", "Yone"))
         self.assertTrue(any("Твой пик" in t for t in a.voice.said))
-        self.assertFalse(srv.writes, "пока чемпион не выбран, в клиент ничего не пишем")
+        self.select(intent=cid("Master Yi"), enemies=cid("Rammus", "Yone"))
+        self.assertFalse(srv.writes, "пока чемпион не подтверждён, в клиент ничего не пишем")
 
-        # --- выбран чемпион: руны, предметы, заклинания
+        # --- чемпион подтверждён: руны, предметы, заклинания
         self.select(me=cid("Master Yi"), enemies=cid("Rammus", "Yone"), spells=(4, 14))
         page = srv.written("PUT", "/lol-perks/v1/pages/5")[0][2]
         self.assertEqual((page["name"], len(page["selectedPerkIds"]), page["current"]), ("Meta Build - Master Yi", 9, True))
@@ -171,6 +172,21 @@ class AppTest(unittest.TestCase):
         time.sleep(0.2)
         self.assertEqual(asked.count((cid("Viego"), 1)), 1)
         self.assertFalse(self.srv.writes, "планы — ещё не выбор: в клиент ничего не пишем")
+
+    def test_runes_are_written_only_after_the_pick_is_confirmed(self):
+        yi = cid("Master Yi")
+        self.app.step()
+        self.phase("ChampSelect")
+        for stage in ("planning", "ban", "pick"):
+            self.select(stage=stage, intent=yi)
+        hovered = session(intent=yi)
+        hovered["myTeam"][1]["championId"] = yi      # даже если клиент покажет наведённого чемпиона в ячейке
+        self.srv.routes[("GET", "/lol-champ-select/v1/session")] = hovered
+        self.app.step()
+        self.assertFalse(self.srv.writes)
+        self.select(me=yi)
+        self.assertTrue(self.srv.written("PUT", "/lol-perks"))
+        self.assertTrue(self.srv.written("PATCH", "/lol-champ-select"))
 
     def test_manual_rune_changes_are_kept(self):
         self.app.step()

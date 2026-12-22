@@ -128,6 +128,11 @@ class ClientClosed(ConnectionError):
     """Клиент League закрыт или перезапускается (обычные сбои сети и файлов — другие ошибки)."""
 
 
+def actions(session):
+    """Баны и пики из состояния выбора чемпиона одним списком."""
+    return [a for g in session.get("actions") or [] for a in (g if isinstance(g, list) else [g])]
+
+
 class LCU:
     def __init__(self):
         self.base = None

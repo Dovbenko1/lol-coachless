@@ -12,6 +12,7 @@ import time
 import builds
 import history
 import sources
+from lcu import actions
 from sources import champ_name, champ_ru, ddragon
 from util import log, log_error, out
 
@@ -187,12 +188,13 @@ def parse_session(session):
     """Что уже известно в выборе чемпиона."""
     cell = session.get("localPlayerCellId")
     mine = {"ban": [], "pick": []}
-    for group in session.get("actions") or []:
-        for a in group if isinstance(group, list) else [group]:
-            if a.get("actorCellId") == cell and a.get("type") in mine:
-                mine[a["type"]].append(a)
     bans = session.get("bans") or {}
-    banned = {b for k in ("myTeamBans", "theirTeamBans") for b in bans.get(k) or [] if b}
+    banned = {b for k in ("myTeamBans", "theirTeamBans") for b in bans.get(k) or []}
+    for a in actions(session):
+        if a.get("actorCellId") == cell and a.get("type") in mine:
+            mine[a["type"]].append(a)
+        if a.get("type") == "ban" and a.get("completed"):
+            banned.add(a.get("championId") or 0)   # общий список клиент заполняет с опозданием
     team, them = session.get("myTeam") or [], session.get("theirTeam") or []
     me = next((p for p in team if p.get("cellId") == cell), {})
     mates = [p for p in team if p.get("cellId") != cell]
@@ -206,7 +208,7 @@ def parse_session(session):
         "allies": tuple(sorted(p["championId"] for p in mates if p.get("championId"))),
         "intents": tuple(sorted(p.get("championPickIntent") or p.get("championId") or 0 for p in mates)),
         "enemies": tuple(sorted(p["championId"] for p in them if p.get("championId"))),
-        "banned": tuple(sorted(banned)),
+        "banned": tuple(sorted(b for b in banned if b > 0)),
         "ban_open": any(not a.get("completed") for a in mine["ban"]),
         "ban_now": now("ban"),
         "pick_open": any(not a.get("completed") for a in mine["pick"]),

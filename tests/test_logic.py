@@ -6,12 +6,13 @@ import threading
 import time
 import unittest
 
-from common import CFG, NAMES, TMP, cid, fake_build, fake_counters, fake_meta, record, reset_history, use_fakes
+from common import CFG, NAMES, TMP, cid, fake_build, record, reset_history, use_fakes
 from fake_client import FakeClient, load, session
 
 import builds
 import climb
 import client
+import coachless_import as app
 import draft
 import history
 import lcu
@@ -210,8 +211,24 @@ class DraftTest(unittest.TestCase):
     def test_never_ban_and_warning(self):
         self.d.cfg = {**CFG, "never_ban": ["Rammus"]}
         self.assertNotIn(cid("Rammus"), {b["cid"] for b in self.suggest(stage="ban")["bans"]})
-        self.assertEqual(self.suggest(me=cid("Viego"))["warn"]["cid"], cid("Viego"))
-        self.assertIsNone(self.suggest(me=cid("Master Yi"))["warn"])
+        self.assertEqual(self.suggest(intent=cid("Viego"))["warn"]["cid"], cid("Viego"))
+        self.assertIsNone(self.suggest(intent=cid("Master Yi"))["warn"])
+        self.assertIsNone(self.suggest(me=cid("Viego"))["warn"], "после подтверждения советовать поздно")
+
+    def test_ban_of_an_ally_is_not_offered_again(self):
+        s = session(stage="ban")
+        s["actions"][0].append({"actorCellId": 3, "type": "ban", "completed": True, "championId": cid("Rammus")})
+        tips = self.d.suggest(draft.parse_session(s))
+        self.assertNotIn(cid("Rammus"), {b["cid"] for b in tips["bans"]})
+
+    def test_recorded_select(self):
+        """Запись с настоящего клиента: планы, бан Sion, затем наведение на Viego, Master Yi, Bel'Veth, Master Yi."""
+        rows = [(draft.parse_session(s), app.my_pick(s)) for s in load("select.json")]
+        self.assertEqual([st["intent"] for st, _ in rows], [0, 234, 234, 234, 234, 11, 200, 11])
+        self.assertEqual([st["ban_now"] for st, _ in rows], [False, False, True] + [False] * 5)
+        self.assertEqual([st["pick_now"] for st, _ in rows], [False] * 4 + [True] * 4)
+        self.assertEqual([st["banned"] for st, _ in rows], [()] * 3 + [(14,)] * 5)
+        self.assertEqual({p for _, p in rows}, {(0, "jungle")}, "наведение — ещё не выбор")
 
     def test_autofill_role_without_history(self):
         tips = self.suggest(role="top", stage="ban")
