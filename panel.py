@@ -192,6 +192,7 @@ class Panel:
     # ---- что показывать
 
     def _pump(self):
+        self.root.after(200, self._pump)   # сначала следующий опрос: ошибка отрисовки не остановит панель
         changed = None
         while True:
             try:
@@ -201,7 +202,6 @@ class Panel:
             changed = self._take(kind, data) or changed
         if changed:
             getattr(self, "_draw_" + changed)()
-        self.root.after(200, self._pump)
 
     def _take(self, kind, data):
         if self.timer and kind in ("draft", "build", "game", "result"):

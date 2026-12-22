@@ -15,7 +15,7 @@ FILE = os.path.join(HERE, "meta_build_history.json")
 MAX = 3000          # ~0.6 КБ на игру
 VERSION = 2         # версия записи: старые записи пересчитываются, пока матч ещё есть в клиенте
 SOLO = 420
-KEEP = ("lp", "rg", "rank", "live")   # это дописывают другие модули — при пересчёте не терять
+KEEP = ("lp", "dlp", "rg", "rank", "live")   # это дописывают другие модули — при пересчёте не терять
 
 _lock = threading.RLock()
 _mem = {"sig": None, "data": []}

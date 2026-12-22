@@ -73,6 +73,20 @@ def ranked_now(lcu):
     return {"lp": value, "games": (q.get("wins") or 0) + (q.get("losses") or 0), "text": text}
 
 
+def lp_change(lcu, game_id):
+    """Сколько LP дала эта игра по данным самого клиента, или None. Эти данные есть только сразу после игры."""
+    found = []
+    for path in ("/lol-ranked/v1/current-lp-change-notification", "/lol-ranked/v1/notifications"):
+        try:
+            st, d = lcu.get(path)
+        except Exception:
+            return None
+        if st == 200:
+            found += d if isinstance(d, list) else [d]
+    return next((n["leaguePointsDelta"] for n in found if isinstance(n, dict) and n.get("gameId") == game_id
+                 and isinstance(n.get("leaguePointsDelta"), int)), None)
+
+
 DAY_STARTS = 6            # игровой день начинается в 6:00: ночная сессия относится к вечеру
 
 
@@ -137,12 +151,16 @@ def week_focus(now=None):
 
 
 def lp_per_game(hist):
-    """Средние LP за победу и за поражение по парам соседних записей ровно с одной игрой между ними."""
+    """LP за каждую победу и за каждое поражение, где это известно: записано сразу после игры
+    или видно по двум соседним играм."""
     solo = [r for r in _solo(hist) if r.get("lp") is not None and r.get("rg") is not None]
     wins, losses = [], []
-    for a, b in zip(solo, solo[1:]):
-        if b["rg"] - a["rg"] == 1 and abs(b["lp"] - a["lp"]) <= 60:
-            (wins if b.get("win") else losses).append(b["lp"] - a["lp"])
+    for i, r in enumerate(solo):
+        d = r.get("dlp")
+        if d is None and i and r["rg"] - solo[i - 1]["rg"] == 1:
+            d = r["lp"] - solo[i - 1]["lp"]
+        if d is not None and abs(d) <= 60:
+            (wins if r.get("win") else losses).append(d)
     return wins, losses
 
 
@@ -183,6 +201,7 @@ def after_game(lcu, game_id, log):
         return
     solo = _solo(hist)
     prev = next((r for r in reversed(solo[:solo.index(rec)]) if r.get("lp") is not None), None)
+    delta = lp_change(lcu, game_id)
     info = ranked_now(lcu)
     # ранговая статистика иногда обновляется на несколько секунд позже истории матчей
     for _ in range(3):
@@ -191,14 +210,18 @@ def after_game(lcu, game_id, log):
         time.sleep(3)
         info = ranked_now(lcu)
     if info:
-        rec = history.update(game_id, lp=info["lp"], rg=info["games"], rank=info["text"]) or rec
+        one = prev and prev.get("rg") is not None and info["games"] - prev["rg"] == 1
+        # соседние игры: разница надёжнее (повышение ранга в сообщении клиента может выглядеть странно)
+        delta = info["lp"] - prev["lp"] if one else delta
+        if delta is not None and (delta > 0) != bool(rec.get("win")) and delta != 0:
+            delta = None   # победа не отнимает LP: между играми было что-то ещё
+        rec = history.update(game_id, lp=info["lp"], rg=info["games"], rank=info["text"],
+                             **({"dlp": delta} if delta is not None else {})) or rec
         hist = history.load()
         solo = _solo(hist)
     parts = []
     if rec.get("lp") is not None:
-        one = (prev and rec.get("rg") is not None and prev.get("rg") is not None
-               and rec["rg"] - prev["rg"] == 1)
-        parts.append(f"{rec['rank']}" + (f" ({rec['lp'] - prev['lp']:+d} за игру)" if one else ""))
+        parts.append(f"{rec['rank']}" + (f" ({rec['dlp']:+d} за игру)" if rec.get("dlp") is not None else ""))
     today = [r for r in solo if _day(r["ts"]) == _day(rec["ts"])]
     w = sum(1 for r in today if r.get("win"))
     day_txt = f"сегодня {w}-{len(today) - w}"

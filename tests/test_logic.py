@@ -10,6 +10,7 @@ from common import CFG, NAMES, TMP, cid, fake_build, fake_counters, fake_meta, r
 from fake_client import FakeClient, load, session
 
 import builds
+import climb
 import client
 import draft
 import history
@@ -379,6 +380,95 @@ class ReviewTest(unittest.TestCase):
                        for i in range(40)])
         self.assertEqual(review.pick_goal("jungle")["key"], "obj_deaths")
         self.assertIsNone(review.pick_goal("support") if len(review.recent_records(10, "support")) == 0 else None)
+
+
+class PersonalAdviceTest(unittest.TestCase):
+    """Советы опираются на твою историю, а не на общие правила."""
+
+    def setUp(self):
+        # с obj_deaths — почти всегда поражение, с deep — чаще победа, dragons бывает только в поражениях
+        reset_history([record(i, "Master Yi", i % 2 == 0, tags=(["deep"] if i % 4 != 1 else [])
+                              + (["obj_deaths", "dragons"] if i % 2 else [])) for i in range(60)])
+        self.stats = review.problem_stats("jungle")
+
+    def test_costliest_first_and_harmless_hidden(self):
+        spec = [("deep", "a"), ("lane", "b"), ("obj_deaths", "c")]
+        self.assertEqual([k for k, _ in review.pick_tips(spec, [("dragons", "d")], self.stats)],
+                         ["obj_deaths", "lane", "dragons"])
+        self.assertEqual([k for k, _ in review.pick_tips(spec, [], {})], ["deep", "lane"])   # истории мало
+
+    def test_own_numbers(self):
+        self.assertIn("в 0% игр, без неё — в 100%", review.own_numbers("obj_deaths", self.stats))
+        self.assertEqual(review.own_numbers("dragons", self.stats), "")
+        self.assertEqual(review.own_numbers("vision", self.stats), "")
+
+    def test_goal_is_something_you_control(self):
+        self.assertEqual(review.pick_goal("jungle")["key"], "obj_deaths")
+
+
+class ClimbTest(unittest.TestCase):
+    """LP после игры, стоп-правило и предупреждение в очереди."""
+
+    def setUp(self):
+        self.srv = FakeClient()
+        self.lcu = lcu.LCU()
+        self.lcu.use(self.srv.url, "x")
+        self.said = []
+        self.srv.routes[("GET", "/lol-ranked/v1/current-ranked-stats")] = {"queueMap": {"RANKED_SOLO_5x5": {
+            "tier": "DIAMOND", "division": "I", "leaguePoints": 72, "wins": 60, "losses": 41}}}
+
+    def tearDown(self):
+        self.srv.close()
+
+    def games(self, *wins, ago=600):
+        """Последние игры подряд; последняя закончилась ago секунд назад."""
+        end = time.time() - ago
+        reset_history([record(i + 1, "Master Yi", w, ts=int((end - (len(wins) - i) * 2000) * 1000), mins=30)
+                       for i, w in enumerate(wins)])
+        return len(wins)
+
+    def note(self, game_id, delta):
+        self.srv.routes[("GET", "/lol-ranked/v1/current-lp-change-notification")] = {
+            "gameId": game_id, "leaguePointsDelta": delta, "queueType": "RANKED_SOLO_5x5"}
+
+    def test_lp_change_from_client(self):
+        n = self.games(True, True)
+        self.note(n, 21)
+        climb.after_game(self.lcu, n, self.said.append)
+        self.assertIn("Diamond I 72 LP (+21 за игру)", self.said[0])
+        self.assertEqual(history.load()[-1]["dlp"], 21)
+        self.assertEqual(climb.lp_per_game(history.load()), ([21], []))
+
+    def test_foreign_or_odd_notification_is_ignored(self):
+        n = self.games(True)
+        for args in ((777, 21), (n, -18)):      # другая игра; победа не может отнять LP
+            self.note(*args)
+            climb.after_game(self.lcu, n, self.said.append)
+            self.assertNotIn("dlp", history.load()[-1])
+
+    def test_difference_between_neighbour_games(self):
+        n = self.games(True, False)
+        history.update(1, lp=-4, rg=100, rank="Diamond I 96 LP")
+        climb.after_game(self.lcu, n, self.said.append)
+        self.assertIn("(-24 за игру)", self.said[0])
+
+    def test_stop_after_two_losses(self):
+        n = self.games(True, False, False)
+        climb.after_game(self.lcu, n, self.said.append)
+        self.assertTrue(any("СТОП" in t for t in self.said), self.said)
+        n = self.games(False, False, True)
+        self.said.clear()
+        climb.after_game(self.lcu, n, self.said.append)
+        self.assertFalse(any("СТОП" in t for t in self.said), self.said)
+
+    def test_warning_when_queueing_after_losses(self):
+        self.games(True, False, False)
+        climb.queue_warning(self.said.append)
+        self.assertTrue(self.said)
+        self.said.clear()
+        self.games(True, False, True)
+        climb.queue_warning(self.said.append)
+        self.assertEqual(self.said, [])
 
 
 class ReportTest(unittest.TestCase):

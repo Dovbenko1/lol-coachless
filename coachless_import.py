@@ -44,6 +44,8 @@ RETRY_AFTER = 6           # секунд до повтора, если билд 
 IDLE_POLL, SELECT_POLL, GAME_POLL = 1.5, 0.8, 1.5   # как часто смотрим на клиент и игру
 GAME_PHASE_EVERY = 6      # во время игры клиент почти не трогаем
 RESULT_WAIT = 240         # сколько ждать статистику матча после игры
+RESULT_POLL = 3           # как часто спрашивать, готова ли она
+LIST_AFTER = 45           # через сколько искать матч ещё и в общем списке (он обновляется с задержкой)
 RESULT_FRESH = 40 * 60    # игра, законченная раньше, — уже не «только что сыгранная»
 HISTORY_TRIES, HISTORY_RETRY = 6, 600   # если клиент отдал не весь список матчей, спросим ещё
 IN_GAME = ("InProgress", "GameStart", "Reconnect")
@@ -64,6 +66,7 @@ class Builder:
         self.cache = {}        # (чемпион, роль) -> (билд, реальная роль)
         self.retry_at = {}
         self.last_sig = None   # что уже применено: повторно не пишем, если билд не изменился
+        self.runes_sig = None  # какие руны уже записаны: если они те же, твои ручные правки не трогаем
         self.limit_note = None
         self.mode = "sr"       # "sr" — Ущелье, "aram", None — режим, где руны и билды не нужны
         self.pool = ThreadPoolExecutor(3, thread_name_prefix="build")
@@ -71,7 +74,7 @@ class Builder:
     def new_select(self):
         self.cache.clear()
         self.retry_at.clear()
-        self.last_sig = None
+        self.last_sig = self.runes_sig = None
 
     def load(self, champion_id, role, quiet=False):
         """(билд, роль) с coachless.gg, при сбое — с OP.GG, или None, если не загрузился."""
@@ -145,7 +148,7 @@ class Builder:
             if plan.get("local") and loc.get("runes"):
                 r["runes"] = {**build, "runes": loc["runes"]}
         try:
-            r["skills"] = skills_job.result(timeout=8) if real_role == role or role == 5 else \
+            r["skills"] = skills_job.result(timeout=8) if real_role == role else \
                 sources.skills_and_spells(champion_id, real_role)
         except Exception:
             r["skills"] = {}
@@ -250,7 +253,9 @@ class Builder:
             self.describe(r, first_time)
         except Exception as e:   # вывод не должен мешать записи билда
             log_error("описание билда", e)
-        ok_runes = client.apply_runes(lcu, r["runes"], r["name"], r["threats"])
+        runes_sig = (champion_id, tuple(r["runes"]["runes"]["selectedRunes"]), "cc" in r["threats"])
+        ok_runes = runes_sig == self.runes_sig or client.apply_runes(lcu, r["runes"], r["name"], r["threats"])
+        self.runes_sig = runes_sig if ok_runes else None
         ok_items = client.apply_item_set(lcu, r["build"], champion_id, r["name"], r["role"], r["threats"], r["class"],
                                          r["lane"], r["emagic"], r["plan"], self.cfg["fix_foreign_sets"])
         r["spells_fixed"] = None
@@ -305,6 +310,7 @@ class App:
         self.stop = threading.Event()
         self.shown = set()         # матчи, разбор которых уже показан
         self.in_game = False       # была ли игра, после которой ждём статистику
+        self.game_id = None        # номер идущей игры: по нему разбор находится сразу после конца
         self.wait_since = 0
         self.last_pos = ""         # твоя роль в последнем выборе чемпиона
         self.goal = None           # цель на текущую игру
@@ -371,6 +377,7 @@ class App:
             return GAME_POLL
         if self.in_game:
             self.result_step()
+            return RESULT_POLL
         return IDLE_POLL
 
     def on_phase(self, phase):
@@ -383,6 +390,7 @@ class App:
         if phase in ("Lobby", "None", "Matchmaking", "ReadyCheck"):
             self.show("idle", {"goal": self.goal})
         if phase in IN_GAME:
+            self.game_id = self.current_game() or self.game_id
             self.show("game", None)
 
     def alert(self, text):
@@ -395,7 +403,12 @@ class App:
     def on_connect(self):
         self.connected, self.phase = True, None
         client.forget_summoner()
-        sources.set_rank(self.lcu)
+        try:
+            sources.set_rank(self.lcu)
+        except ClientClosed:
+            raise
+        except Exception as e:   # без ранга билды берутся по Emerald+
+            log_error("ранг", e)
         until = sources.coachless_blocked_until()
         if until:
             log(f"coachless.gg ограничил запросы до {time.strftime('%d.%m %H:%M', time.localtime(until))} "
@@ -408,6 +421,7 @@ class App:
         self.show("status", "Подключено")
         # программа запущена на экране после игры — разберём эту игру
         self.in_game = self.lcu.get("/lol-gameflow/v1/gameflow-phase")[1] in ("WaitForStats", "PreEndOfGame", "EndOfGame")
+        self.game_id = self.current_game() if self.in_game else None
         self.wait_since = 0
         threading.Thread(target=self.background, daemon=True).start()
 
@@ -518,14 +532,30 @@ class App:
     def result_step(self):
         """Ждёт статистику матча и печатает разбор."""
         self.wait_since = self.wait_since or time.time()
-        newest = review.newest_game(self.lcu)
-        if newest and self.just_played(newest):
-            gid = newest["gameId"]
+        gid = self.finished_game()
+        if gid:
             self.shown.add(gid)
             self.analyze(gid)
-            self.in_game, self.last_pos, self.goal, self.live = False, "", None, None
+            self.in_game, self.game_id, self.last_pos, self.goal, self.live = False, None, "", None, None
         elif time.time() - self.wait_since > RESULT_WAIT:
-            self.in_game, self.live = False, None   # статистика так и не появилась
+            self.in_game, self.game_id, self.live = False, None, None   # статистика так и не появилась
+
+    def current_game(self):
+        """Номер идущей (или только что законченной) игры или None."""
+        st, d = self.lcu.get("/lol-gameflow/v1/session")
+        return ((d or {}).get("gameData") or {}).get("gameId") or None if st == 200 and isinstance(d, dict) else None
+
+    def finished_game(self):
+        """Номер законченной игры, если её статистика уже готова. Сначала спрашиваем саму игру по номеру:
+        общий список матчей клиент обновляет с задержкой до пяти минут."""
+        if self.game_id and self.game_id not in self.shown:
+            st, g = self.lcu.get(f"/lol-match-history/v1/games/{self.game_id}")
+            if st == 200 and isinstance(g, dict) and g.get("participants"):
+                return self.game_id
+            if time.time() - self.wait_since < LIST_AFTER:
+                return None
+        newest = review.newest_game(self.lcu)
+        return newest["gameId"] if newest and self.just_played(newest) else None
 
     def just_played(self, g):
         end = g.get("gameCreation", 0) / 1000 + g.get("gameDuration", 0)

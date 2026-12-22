@@ -129,15 +129,53 @@ COST_GAMES = 150     # по скольким последним играм сч�
 COST_PRIOR = 12      # сглаживание: ошибка с парой игр не выглядит решающей
 
 
-def problem_cost(role=None):
-    """{проблема: на сколько реже ты побеждаешь в играх с ней} — по своей истории, со сглаживанием."""
+RESULTS = GOAL_SKIP | {"dragons"}   # это скорее итог проигранной игры, чем её причина
+SURE_GAMES = 15      # столько игр с ошибкой и без неё нужно, чтобы верить разнице в победах
+
+
+def problem_stats(role=None):
+    """{проблема: (цена, доля побед с ней, игр с ней, доля побед без неё, игр без неё)} по своей истории.
+    Цена — на сколько реже ты побеждаешь в играх с этой ошибкой (со сглаживанием)."""
     recs = recent_records(COST_GAMES, role)
     if len(recs) < 20:
         return {}
-    base = sum(bool(r["win"]) for r in recs) / len(recs)
-    wr = lambda rs: (sum(bool(r["win"]) for r in rs) + COST_PRIOR * base) / (len(rs) + COST_PRIOR)
-    return {k: wr([r for r in recs if k not in r.get("tags", [])]) - wr([r for r in recs if k in r.get("tags", [])])
-            for k in PROBLEMS}
+    won = lambda rs: sum(bool(r["win"]) for r in rs)
+    base = won(recs) / len(recs)
+    smooth = lambda rs: (won(rs) + COST_PRIOR * base) / (len(rs) + COST_PRIOR)
+    res = {}
+    for k in PROBLEMS:
+        bad = [r for r in recs if k in r.get("tags", [])]
+        ok = [r for r in recs if k not in r.get("tags", [])]
+        res[k] = (smooth(ok) - smooth(bad), won(bad) / max(len(bad), 1), len(bad), won(ok) / max(len(ok), 1), len(ok))
+    return res
+
+
+def problem_cost(role=None):
+    return {k: v[0] for k, v in problem_stats(role).items()}
+
+
+def pick_tips(spec, tips, stats):
+    """Советы в порядке важности: до двух точных (по таймлайну), потом общие; внутри — по твоей истории:
+    сначала то, что чаще отнимает победы. Что побед у тебя не отнимает, не показываем."""
+    if stats:
+        useful = lambda x: not (stats[x[0]][0] < 0 and min(stats[x[0]][2], stats[x[0]][4]) >= SURE_GAMES)
+        price = lambda x: -stats[x[0]][0] * (0.3 if x[0] in RESULTS else 1)
+        spec, tips = sorted(filter(useful, spec), key=price), sorted(filter(useful, tips), key=price)
+    shown = spec[:2]
+    keys = {key for key, _ in shown}
+    # общий «много смертей» не дублирует точный совет про смерти, а отставание по золоту — отставание к 10-й минуте
+    return shown + [(key, text) for key, text in tips
+                    if not (key == "deaths" and keys & DEATH_KEYS or key == "opp_gold" and "lane" in keys)]
+
+
+def own_numbers(key, stats):
+    """«С этой ошибкой ты побеждаешь в 38% игр, без неё — в 72%» — если игр хватает и разница заметна."""
+    if key not in stats or key in RESULTS:
+        return ""
+    _, bad, n_bad, ok, n_ok = stats[key]
+    if min(n_bad, n_ok) < SURE_GAMES or ok - bad < 0.1:
+        return ""
+    return f" С этой ошибкой ты побеждаешь в {100 * bad:.0f}% игр, без неё — в {100 * ok:.0f}%."
 
 
 def pick_goal(role=None):
@@ -149,8 +187,9 @@ def pick_goal(role=None):
         role = max(set(roles), key=roles.count)
     top = [(k, c) for k, c in recurring(recs) if k not in GOAL_SKIP]
     cost = problem_cost(role)
-    if cost:
-        top.sort(key=lambda kc: -kc[1] * max(cost[kc[0]], 0.01))
+    if cost:   # то, что побед не отнимает, целью не ставим; итоги игры (драконы) — только если больше нечего
+        top = [kc for kc in top if cost[kc[0]] > 0.01]
+        top.sort(key=lambda kc: (kc[0] in RESULTS, -kc[1] * cost[kc[0]]))
     # цель, которая выполнена 3 игры подряд, освоена — переходим к следующей проблеме
     last3 = recs[-GOAL_STREAK:]
     mastered = {k for k, _ in top
@@ -473,18 +512,9 @@ def analyze_game(lcu, game_id, my_pos="", goal=None, quiet=False, save=True):
         tips.append(("unspent", f"В конце игры осталось {unspent / 1000:.1f}k непотраченного золота. "
                      f"Возвращайся на базу перед важными драками."))
 
-    # В истории остаются все найденные проблемы, а показываем три: сначала до двух точных
-    # (по таймлайну), потом общие. Общий «много смертей» не дублирует точный совет про смерти,
-    # а итоговое отставание по золоту — отставание к 10-й минуте.
-    tags = [key for key, _ in spec + tips]
-    shown = spec[:2]
-    shown_keys = {key for key, _ in shown}
-    for key, text in tips:
-        if key == "deaths" and shown_keys & DEATH_KEYS:
-            continue
-        if key == "opp_gold" and "lane" in shown_keys:
-            continue
-        shown.append((key, text))
+    tags = [key for key, _ in spec + tips]   # в истории остаются все найденные проблемы, а показываем три
+    stats = {} if quiet else problem_stats(role)
+    shown = pick_tips(spec, tips, stats)
 
     in_order = lambda ps, roles: ([p["championId"] for p in sorted(
         ps, key=lambda p: history.ORDER.index(roles[p["participantId"]]))] if roles else [p["championId"] for p in ps])
@@ -542,8 +572,8 @@ def analyze_game(lcu, game_id, my_pos="", goal=None, quiet=False, save=True):
             out(f"   + {x}")
     out("\n  Над чем поработать:")
     if shown:
-        for _, x in shown[:3]:
-            out(f"   - {x}")
+        for n, (key, x) in enumerate(shown[:3]):
+            out(f"   - {x}" + (own_numbers(key, stats) if n == 0 else ""))
     else:
         out("   Явных слабых мест по статистике нет — чистая игра.")
     if goal:

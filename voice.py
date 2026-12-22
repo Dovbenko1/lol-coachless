@@ -57,11 +57,16 @@ class _Sapi:
         def method(n, *args):   # номер метода в таблице ISpVoice
             return ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *args)(vt[n])
 
+        self._output = method(13, ctypes.c_void_p, w.BOOL)
         self._speak = method(20, ctypes.c_wchar_p, w.DWORD, ctypes.POINTER(w.ULONG))
         method(28, ctypes.c_long)(self.p, max(-10, min(10, int(rate))))
         method(30, ctypes.c_ushort)(self.p, max(0, min(100, int(volume))))
 
     def speak(self, text):
+        try:   # каждый раз берём текущее устройство Windows: наушники могли подключить уже после запуска
+            self._output(self.p, None, True)
+        except OSError:
+            pass
         self._speak(self.p, to_xml(text), SVSF_IS_XML, None)
 
 

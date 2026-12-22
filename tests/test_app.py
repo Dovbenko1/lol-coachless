@@ -140,6 +140,31 @@ class AppTest(unittest.TestCase):
         a.step()
         self.assertEqual(len(history.load()), n, "второй раз матч не разбираем")
 
+    def test_finished_game_is_found_while_match_list_is_stale(self):
+        a, r = self.app, self.srv.routes
+        a.step()
+        r[("GET", "/lol-gameflow/v1/session")] = {"gameData": {"gameId": 1000001, "queue": {"mapId": 11}}}
+        self.phase("InProgress")
+        self.game.routes[("GET", "/liveclientdata/allgamedata")] = game(300)
+        a.step()
+        self.phase("EndOfGame")
+        a.step()                                  # статистики ещё нет
+        self.assertTrue(a.in_game)
+        d = load("game.json")
+        r[("GET", "/lol-match-history/v1/games/1000001")] = d["game"]
+        r[("GET", "/lol-match-history/v1/game-timelines/1000001")] = d["timeline"]
+        a.step()                                  # в списке матчей игры всё ещё нет, но по номеру она уже отдаётся
+        self.assertIn(1000001, [x["id"] for x in history.load()])
+        self.assertFalse(a.in_game)
+
+    def test_manual_rune_changes_are_kept(self):
+        self.app.step()
+        self.phase("ChampSelect")
+        self.select(me=cid("Master Yi"), spells=(4, 11))
+        self.select(me=cid("Master Yi"), spells=(4, 11), enemies=cid("Karthus", "Brand", "Vladimir"))
+        self.assertEqual(len([1 for k, _ in self.app.panel.posts if k == "build"]), 2, "набор предметов обновился")
+        self.assertEqual(len(self.srv.written("PUT", "/lol-perks/v1/pages/5")), 1, "а руны не переписаны")
+
     def test_download_failure_is_retried(self):
         a = self.app
         a.step()
