@@ -85,6 +85,9 @@ class AppTest(unittest.TestCase):
 
         # --- бан, затем пик: советы и голос по одному разу
         self.phase("ChampSelect")
+        self.select(stage="planning")
+        self.assertTrue(a.panel.last("draft")["bans"], "на панели советы видны уже при планировании")
+        self.assertFalse(a.voice.said, "а голос ждёт начала банов")
         self.select(stage="ban")
         self.select(stage="ban")
         self.assertEqual(len([t for t in a.voice.said if t.startswith("Бан:")]), 1)
@@ -156,6 +159,18 @@ class AppTest(unittest.TestCase):
         a.step()                                  # в списке матчей игры всё ещё нет, но по номеру она уже отдаётся
         self.assertIn(1000001, [x["id"] for x in history.load()])
         self.assertFalse(a.in_game)
+
+    def test_planned_champion_is_loaded_in_advance(self):
+        asked, good = [], sources.get_build
+        sources.get_build = lambda c, r: asked.append((c, r)) or good(c, r)
+        self.app.step()
+        self.phase("ChampSelect")
+        self.select(stage="planning", intent=cid("Viego"))
+        self.select(stage="ban", intent=cid("Viego"))
+        self.app.builder.pool.submit(lambda: None).result(5)
+        time.sleep(0.2)
+        self.assertEqual(asked.count((cid("Viego"), 1)), 1)
+        self.assertFalse(self.srv.writes, "планы — ещё не выбор: в клиент ничего не пишем")
 
     def test_manual_rune_changes_are_kept(self):
         self.app.step()

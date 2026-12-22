@@ -66,6 +66,7 @@ class Builder:
         self.cache = {}        # (чемпион, роль) -> (билд, реальная роль)
         self.retry_at = {}
         self.last_sig = None   # что уже применено: повторно не пишем, если билд не изменился
+        self.preloaded = set()
         self.runes_sig = None  # какие руны уже записаны: если они те же, твои ручные правки не трогаем
         self.limit_note = None
         self.mode = "sr"       # "sr" — Ущелье, "aram", None — режим, где руны и билды не нужны
@@ -106,6 +107,21 @@ class Builder:
             return None
         self.cache[key] = got
         return got
+
+    def preload(self, champion_id, position):
+        """Чемпион пока только в планах: заранее качаем его билд, чтобы при выборе всё появилось сразу."""
+        role = ROLES.get(position, 5)
+        if self.mode != "sr" or (champion_id, role) in self.preloaded:
+            return
+        self.preloaded.add((champion_id, role))
+
+        def job():
+            try:
+                sources.get_build(champion_id, role)
+                sources.skills_and_spells(champion_id, role)
+            except Exception:
+                pass   # не вышло — загрузится при выборе
+        self.pool.submit(job)
 
     def gather(self, champion_id, role, enemies=(), allies=(), quiet=False):
         """Всё о билде: угрозы, оппонент, план сборки, руны, прокачка. None — данных нет."""
@@ -477,6 +493,9 @@ class App:
                 if self.cfg["voice_draft"] and tips.get("speak"):
                     self.voice.say(tips["speak"], ttl=20)
         state = (champ, pos, enemy_picks(session), ally_picks(session))
+        intent = my_cell(session).get("championPickIntent")
+        if intent and not champ:
+            self.builder.preload(intent, pos)
         if not champ or state == self.applied:
             return SELECT_POLL
         if not (self.applied and self.applied[0] == champ):

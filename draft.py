@@ -196,6 +196,9 @@ def parse_session(session):
     team, them = session.get("myTeam") or [], session.get("theirTeam") or []
     me = next((p for p in team if p.get("cellId") == cell), {})
     mates = [p for p in team if p.get("cellId") != cell]
+    # на стадии планирования клиент уже помечает бан как начатый, но банить ещё нельзя
+    planning = (session.get("timer") or {}).get("phase") == "PLANNING"
+    now = lambda kind: not planning and any(a.get("isInProgress") and not a.get("completed") for a in mine[kind])
     return {
         "role": sources.ROLES.get((me.get("assignedPosition") or "").lower()),
         "me": me.get("championId") or 0,
@@ -205,9 +208,9 @@ def parse_session(session):
         "enemies": tuple(sorted(p["championId"] for p in them if p.get("championId"))),
         "banned": tuple(sorted(banned)),
         "ban_open": any(not a.get("completed") for a in mine["ban"]),
-        "ban_now": any(a.get("isInProgress") and not a.get("completed") for a in mine["ban"]),
+        "ban_now": now("ban"),
         "pick_open": any(not a.get("completed") for a in mine["pick"]),
-        "pick_now": any(a.get("isInProgress") and not a.get("completed") for a in mine["pick"]),
+        "pick_now": now("pick"),
         "phase": (session.get("timer") or {}).get("phase"),
         "bench": bool(session.get("benchEnabled")),   # ARAM: советы по пикам Ущелья не подходят
     }

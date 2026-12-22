@@ -55,19 +55,20 @@ class FakeClient:
         return [w for w in self.writes if w[0] == method and w[1].startswith(prefix)]
 
 
-def session(me=0, role="jungle", enemies=(), allies=(), stage="pick", bans=(), spells=(4, 14), done=False):
-    """Состояние выбора чемпиона: я — ячейка 1 синей команды."""
+def session(me=0, role="jungle", enemies=(), allies=(), stage="pick", bans=(), spells=(4, 14), done=False, intent=0):
+    """Состояние выбора чемпиона: я — ячейка 1 синей команды. stage: "planning", "ban" или "pick".
+    Как в настоящем клиенте, на стадии планирования мой бан уже помечен как начатый."""
     team = [{"cellId": i, "championId": 0, "championPickIntent": 0, "assignedPosition": p}
             for i, p in enumerate(("top", role, "middle", "bottom", "utility"))]
-    team[1].update(championId=me, spell1Id=spells[0], spell2Id=spells[1])
+    team[1].update(championId=me, championPickIntent=intent, spell1Id=spells[0], spell2Id=spells[1])
     for slot, c in zip((0, 2, 3, 4), allies):
         team[slot]["championId"] = c
     return {
         "localPlayerCellId": 1, "myTeam": team, "benchEnabled": False,
         "theirTeam": [{"cellId": 5 + i, "championId": c} for i, c in enumerate(enemies)],
         "bans": {"myTeamBans": list(bans), "theirTeamBans": []},
-        "timer": {"phase": "BAN_PICK"},
-        "actions": [[{"actorCellId": 1, "type": "ban", "completed": stage != "ban", "isInProgress": stage == "ban"}],
+        "timer": {"phase": "PLANNING" if stage == "planning" else "BAN_PICK"},
+        "actions": [[{"actorCellId": 1, "type": "ban", "completed": stage == "pick", "isInProgress": stage != "pick"}],
                     [{"actorCellId": 1, "type": "pick", "completed": done,
                       "isInProgress": stage == "pick" and not done, "championId": me}]],
     }

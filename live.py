@@ -12,7 +12,7 @@ from collections import Counter
 import builds
 from lcu import LCU
 from sources import champ_ru, ddragon, is_boots, profiles
-from util import log, log_error, mmss
+from util import log, log_error, mmss, plural
 from voice import en, plain
 
 URL = "https://127.0.0.1:2999"
@@ -309,7 +309,7 @@ class Live:
             magic = (profiles().get(cid) or {}).get("ap", 0) >= 0.5
             options = builds.COUNTER_ITEMS["magic" if magic else "phys"].get(cls) or []
             item = next((i for i in options if i not in s["items"] and i in ddragon()["items"]), None)
-            text = f"Осторожно: {champ_ru(cid)}, {k} {'убийство' if k % 10 == 1 and k != 11 else 'убийств'}."
+            text = f"Осторожно: {champ_ru(cid)}, {k} {plural(k, 'убийство', 'убийства', 'убийств')}."
             if item:
                 text += f" Поможет {en(ddragon()['items'][item]['name'])}."
             res.append((4, f"fed:{cid}", text))
