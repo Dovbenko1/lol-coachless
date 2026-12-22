@@ -11,8 +11,8 @@ import json
 import os
 import time
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-HISTORY_FILE = os.path.join(HERE, "meta_build_history.json")
+import history
+from util import HERE, out, plural
 
 # План: дата старта (ГГГГ-ММ-ДД), сколько дней, LP на старте и цель. Свой план кладётся
 # в climb_plan.json рядом со скриптом, например:
@@ -47,23 +47,6 @@ APEX = {"MASTER", "GRANDMASTER", "CHALLENGER"}
 DIVS = {"I": 1, "II": 2, "III": 3, "IV": 4}
 
 
-def _load():
-    try:
-        with open(HISTORY_FILE, encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, list) else []
-    except (OSError, ValueError):
-        return []
-
-
-def _save(hist):
-    try:
-        with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(hist, f, ensure_ascii=False)
-    except OSError:
-        pass
-
-
 def abs_lp(tier, division, lp):
     """LP от Master 0 (ниже Master — отрицательные)."""
     tier = (tier or "").upper()
@@ -95,13 +78,6 @@ DAY_STARTS = 6            # игровой день начинается в 6:00
 
 def _day(ts_ms):
     return (datetime.datetime.fromtimestamp(ts_ms / 1000) - datetime.timedelta(hours=DAY_STARTS)).date()
-
-
-def _plural(n, one, few, many):
-    n = abs(int(n))
-    if n % 10 == 1 and n % 100 != 11:
-        return one
-    return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
 
 
 def _solo(hist):
@@ -192,8 +168,8 @@ def _lp_before(solo, first_today):
 
 def stop_text(hist, last_ts_ms):
     w, g = after_streak_stat(hist)
-    stat = (f" В твоей истории после {STOP_AFTER} поражений подряд: {w} {_plural(w, 'победа', 'победы', 'побед')} "
-            f"из {g} {_plural(g, 'игры', 'игр', 'игр')} ({100 * w / g:.0f}%)." if g >= 5 else "")
+    stat = (f" В твоей истории после {STOP_AFTER} поражений подряд: {w} {plural(w, 'победа', 'победы', 'побед')} "
+            f"из {g} {plural(g, 'игры', 'игр', 'игр')} ({100 * w / g:.0f}%)." if g >= 5 else "")
     until = time.strftime("%H:%M", time.localtime(last_ts_ms / 1000 + BREAK_MIN * 60))
     return (f"⛔ СТОП: {STOP_AFTER} поражения подряд.{stat} Перерыв минимум {BREAK_MIN} минут, "
             f"а после второго такого стопа за день — закончи на сегодня.", until)
@@ -201,7 +177,7 @@ def stop_text(hist, last_ts_ms):
 
 def after_game(lcu, game_id, log):
     """Вызывается после разбора матча: LP, итог дня, план, стоп-сигнал."""
-    hist = _load()
+    hist = history.load()
     rec = next((r for r in hist if r.get("id") == game_id), None)
     if not rec or rec.get("queue") != SOLO:
         return
@@ -215,8 +191,9 @@ def after_game(lcu, game_id, log):
         time.sleep(3)
         info = ranked_now(lcu)
     if info:
-        rec["lp"], rec["rg"], rec["rank"] = info["lp"], info["games"], info["text"]
-        _save(hist)
+        rec = history.update(game_id, lp=info["lp"], rg=info["games"], rank=info["text"]) or rec
+        hist = history.load()
+        solo = _solo(hist)
     parts = []
     if rec.get("lp") is not None:
         one = (prev and rec.get("rg") is not None and prev.get("rg") is not None
@@ -243,10 +220,32 @@ def after_game(lcu, game_id, log):
         log(f"  ✓ Норма на сегодня выполнена: {len(today)} ранкед-игр. Дальше — только если играется легко.")
 
 
+LONG_SESSION = 8           # с какой игры подряд проверяем, не устал ли ты
+LONG_MIN_GAMES = 12        # меньше таких игр в истории — вывод делать рано
+LONG_GAP = 0.08            # насколько хуже должен быть результат, чтобы предупредить
+
+
+def long_session_stat(solo, start=LONG_SESSION):
+    """((побед, игр) в начале сессий, (побед, игр) начиная с игры start)."""
+    first, late, n = [0, 0], [0, 0], 0
+    for i, r in enumerate(solo):
+        n = n + 1 if i and _same_session(solo[i - 1], r) else 1
+        s = late if n >= start else first
+        s[0] += bool(r.get("win"))
+        s[1] += 1
+    return tuple(first), tuple(late)
+
+
 def queue_warning(log):
-    """Предупреждение, если встал в очередь вскоре после серии поражений."""
-    hist = _load()
+    """Предупреждение, если встал в очередь вскоре после серии поражений или играешь слишком долго."""
+    hist = history.load()
     solo = _solo(hist)
+    if solo and (time.time() * 1000 - _end_ms(solo[-1])) / 1000 <= SESSION_GAP:
+        n = len(_session(solo, solo[-1])) + 1
+        (w0, g0), (w1, g1) = long_session_stat(solo)
+        if n >= LONG_SESSION and g1 >= LONG_MIN_GAMES and g0 and w0 / g0 - w1 / g1 >= LONG_GAP:
+            log(f"  Это уже {n}-я ранкед-игра подряд. В таких ты побеждаешь в {100 * w1 / g1:.0f}% ({w1}-{g1 - w1}), "
+                f"а в начале сессии — в {100 * w0 / g0:.0f}%. Может, хватит на сегодня?")
     if len(solo) < STOP_AFTER:
         return
     last = solo[-1]
@@ -262,16 +261,16 @@ def queue_warning(log):
 
 def print_plan():
     """Прогресс по дням: игры, победы, LP в конце дня и цель плана."""
-    hist = _load()
+    hist = history.load()
     solo = _solo(hist)
     line = "─" * 62
-    print("\n" + line)
+    out("\n" + line)
     head = f"  ПЛАН · с {PLAN_START} · {PLAN_DAYS} дней · {PLAN_START_LP} → {PLAN_TARGET} LP" if PLAN_START \
         else "  ПОДЪЁМ ПО ДНЯМ"
-    print(head)
-    print(line)
+    out(head)
+    out(line)
     if not solo:
-        print("  Пока нет игр в Ranked Solo.\n" + line)
+        out("  Пока нет игр в Ranked Solo.\n" + line)
         return
     start = datetime.date.fromisoformat(PLAN_START) if PLAN_START else _day(solo[0]["ts"])
     days = {}
@@ -280,9 +279,9 @@ def print_plan():
         if d >= start:
             days.setdefault(d, []).append(r)
     if not days:
-        print("  С начала плана ещё не было игр в Ranked Solo.\n" + line)
+        out("  С начала плана ещё не было игр в Ranked Solo.\n" + line)
         return
-    print("  день        игр  W-L    LP в конце  по плану  разница")
+    out("  день        игр  W-L    LP в конце  по плану  разница" if PLAN_START else "  день   игр  W-L    LP в конце")
     tw = tg = 0
     for d in sorted(days):
         rs = days[d]
@@ -294,14 +293,17 @@ def print_plan():
         lp_txt = f"{lp:>8d}" if lp is not None else "       —"
         goal_txt = f"{goal:>8.0f}" if goal is not None else "       —"
         diff_txt = f"{lp - goal:>+8.0f}" if lp is not None and goal is not None else "       —"
-        print(f"  {d:%d.%m} (д{n or '-':>2})  {len(rs):>3}  {w:>2}-{len(rs) - w:<3} {lp_txt}  {goal_txt}  {diff_txt}")
-    print(f"\n  Всего: {tg} игр, {tw}-{tg - tw} ({100 * tw / tg:.0f}%).")
+        if PLAN_START:
+            out(f"  {d:%d.%m} (д{n or '-':>2})  {len(rs):>3}  {w:>2}-{len(rs) - w:<3} {lp_txt}  {goal_txt}  {diff_txt}")
+        else:
+            out(f"  {d:%d.%m}  {len(rs):>3}  {w:>2}-{len(rs) - w:<3} {lp_txt}")
+    out(f"\n  Всего: {tg} игр, {tw}-{tg - tw} ({100 * tw / tg:.0f}%).")
     wins, losses = lp_per_game(hist)
     if len(wins) >= 3 and len(losses) >= 3:
         gw, gl = sum(wins) / len(wins), -sum(losses) / len(losses)
-        print(f"  Твои LP: за победу {gw:+.1f} ({len(wins)}), за поражение {-gl:+.1f} ({len(losses)}). "
+        out(f"  Твои LP: за победу {gw:+.1f} ({len(wins)}), за поражение {-gl:+.1f} ({len(losses)}). "
               f"LP стоят на месте при {100 * gl / (gw + gl):.1f}% побед.")
     w, g = after_streak_stat(hist)
     if g:
-        print(f"  После {STOP_AFTER} поражений подряд: {w}-{g - w}. Стоп-правило экономит LP.")
-    print(line + "\n", flush=True)
+        out(f"  После {STOP_AFTER} поражений подряд: {w}-{g - w}. Стоп-правило экономит LP.")
+    out(line + "\n")

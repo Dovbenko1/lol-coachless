@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meta Build — отчёт по играм</title>
+<style>
+.viz-root{color-scheme:light;--page:#f9f9f9;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;
+ --border:rgba(11,11,11,.10);--s1:#257de0;--s1-soft:#9dc8f7;--neg:#ec4647;--heat0:204,227,253;--heat1:14,61,126;--ok:#006c10;--map:#efefef}
+@media (prefers-color-scheme:dark){.viz-root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;
+ --grid:#303030;--axis:#474747;--border:rgba(255,255,255,.10);--s1:#338ced;--s1-soft:#1757ac;--neg:#eb6263;--heat0:23,87,172;--heat1:204,227,253;--ok:#53c556;--map:#222}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+h1{font-size:26px;margin:0 0 2px;font-weight:650}
+h2{font-size:17px;margin:0;font-weight:650}
+.sub{color:var(--ink2);font-size:13.5px;margin:2px 0 12px}
+.filters{display:flex;gap:18px;flex-wrap:wrap;margin:18px 0}
+.seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface)}
+.seg button{border:0;background:none;color:var(--ink2);font:inherit;font-size:14px;padding:7px 14px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--s1);color:#fff}
+.seg button:focus-visible{outline:2px solid var(--s1);outline-offset:-2px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
+.card,.kpi{background:var(--surface);border:1px solid var(--border);border-radius:12px}
+.kpi{padding:14px 16px}.kpi .l{color:var(--ink2);font-size:13px}.kpi .v{font-size:24px;font-weight:650;line-height:1.25}
+.kpi .d{color:var(--ink2);font-size:12.5px}
+.card{padding:18px 20px;margin-bottom:14px;min-width:0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:14px}
+@media (max-width:520px){.two{grid-template-columns:1fr}}
+ul.find{margin:8px 0 0;padding:0;list-style:none}
+ul.find li{padding:9px 0;border-top:1px solid var(--grid)}ul.find li:first-child{border-top:0}
+ul.find .n{color:var(--ink2);font-size:13px}
+svg{display:block;max-width:100%;height:auto;overflow:visible}
+svg text{fill:var(--ink2);font-size:12.5px}svg text.k{fill:var(--ink);paint-order:stroke;stroke:var(--surface);stroke-width:3px}
+svg .hit{fill:transparent;cursor:default}svg .hit:focus{outline:none}
+svg g.m:hover .mark,svg g.m:focus-within .mark{filter:brightness(1.12)}
+.legend{display:flex;gap:16px;color:var(--ink2);font-size:13px;margin:0 0 6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+details{margin-top:10px}summary{color:var(--ink2);cursor:pointer;font-size:13px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px;margin-top:8px}
+th,td{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid var(--grid)}th{color:var(--ink2);font-weight:500}
+td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
+#tip{position:fixed;pointer-events:none;background:var(--surface);border:1px solid var(--border);border-radius:8px;
+ padding:7px 10px;font-size:13px;box-shadow:0 4px 16px rgba(0,0,0,.18);opacity:0;z-index:9;max-width:280px}
+#tip b{display:block;font-size:14px}#tip span{color:var(--ink2)}
+.empty{color:var(--ink2);padding:14px 0}
+</style>
+</head>
+<body class="viz-root">
+<main>
+<h1>Отчёт по твоим играм</h1>
+<div class="sub" id="period"></div>
+<div class="filters">
+  <div class="seg" id="f-days" role="group" aria-label="Период"></div>
+  <div class="seg" id="f-role" role="group" aria-label="Роль"></div>
+</div>
+<div class="kpis" id="kpis"></div>
+<section class="card"><h2>Главное</h2><div class="sub">Что в твоих играх связано с победами сильнее всего</div><ul class="find" id="find"></ul></section>
+<div class="two">
+  <section class="card"><h2>Чемпионы</h2><div class="sub">Процент побед относительно 50%, чемпионы с 3+ играми</div><div id="champs"></div></section>
+  <section class="card"><h2>Цена ошибок</h2><div class="sub">Процент побед в играх с ошибкой и без неё</div><div id="cost"></div></section>
+</div>
+<section class="card"><h2>Форма</h2><div class="sub">Процент побед за последние 20 игр на каждый момент</div><div id="form"></div></section>
+<div class="two">
+  <section class="card"><h2>Время суток</h2><div class="sub">Процент побед по часу начала игры</div><div id="hours"></div></section>
+  <section class="card"><h2>Длина сессии</h2><div class="sub">Процент побед по номеру игры подряд (перерыв дольше 90 минут начинает новую сессию)</div><div id="session"></div></section>
+</div>
+<div class="two">
+  <section class="card"><h2>Где ты умираешь</h2><div class="sub">Чем контрастнее клетка, тем больше смертей; карта повёрнута так, что твоя база всегда слева внизу</div><div id="map"></div></section>
+  <section class="card"><h2>Кого банить</h2><div class="sub" id="bans-sub"></div><div id="bans"></div></section>
+</div>
+</main>
+<div id="tip" role="status"></div>
+<script>
+const DATA=/*DATA*/null;
+const NS="http://www.w3.org/2000/svg",$=id=>document.getElementById(id);
+const pct=x=>Math.round(100*x)+"%",wr=rs=>rs.length?rs.filter(r=>r.w).length/rs.length:0;
+const wl=rs=>{const w=rs.filter(r=>r.w).length;return w+"-"+(rs.length-w)};
+const avg=(rs,f)=>{const v=rs.map(f).filter(x=>x!==null&&x!==undefined);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null};
+const word=(n,a,b,c)=>{n=Math.abs(n);return n%10===1&&n%100!==11?a:n%10>=2&&n%10<=4&&!(n%100>=12&&n%100<=14)?b:c};
+const games=n=>n+" "+word(n,"игра","игры","игр");
+function h(tag,attrs,...kids){const e=document.createElement(tag);for(const k in attrs||{})k==="class"?e.className=attrs[k]:e.setAttribute(k,attrs[k]);
+  for(const c of kids)e.append(c);return e}
+function s(tag,attrs,text){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(text!==undefined)e.textContent=text;return e}
+/* рисуем в реальных пикселях карточки: подписи одного размера при любой ширине окна */
+const wide=(id,min)=>Math.max(min||320,Math.floor($(id).clientWidth));
+function svg(w,ht,label){return s("svg",{viewBox:`0 0 ${w} ${ht}`,width:w,height:ht,role:"img","aria-label":label})}
+const tip=$("tip");
+function showTip(x,y,head,sub){tip.textContent="";tip.append(h("b",{},head),h("span",{},sub));tip.style.opacity=1;
+  const r=tip.getBoundingClientRect();tip.style.left=Math.min(x+14,innerWidth-r.width-8)+"px";tip.style.top=Math.max(8,y-r.height-12)+"px"}
+const hideTip=()=>tip.style.opacity=0;
+function hover(el,head,sub){el.setAttribute("tabindex",0);el.setAttribute("aria-label",head+", "+sub);
+  el.addEventListener("pointermove",e=>showTip(e.clientX,e.clientY,head,sub));el.addEventListener("pointerleave",hideTip);
+  el.addEventListener("focus",()=>{const r=el.getBoundingClientRect();showTip(r.left+r.width/2,r.top,head,sub)});el.addEventListener("blur",hideTip)}
+function table(head,rows){const t=h("table"),tr=h("tr");head.forEach((x,i)=>tr.append(h("th",i?{class:"r"}:{},x)));t.append(tr);
+  for(const r of rows){const q=h("tr");r.forEach((x,i)=>q.append(h("td",i?{class:"r"}:{},String(x))));t.append(q)}
+  return h("details",{},h("summary",{},"Показать таблицей"),h("div",{class:"scroll"},t))}
+function put(id,...kids){const e=$(id);e.textContent="";e.append(...kids)}
+const none=t=>h("div",{class:"empty"},t||"Пока мало игр для этого раздела.");
+
+/* скругление только у конца столбца, у базовой линии — прямой угол */
+function hbar(x0,x1,y,t){const r=Math.min(4,Math.abs(x1-x0)),d=x1>=x0?1:-1;
+  return `M${x0} ${y}H${x1-d*r}Q${x1} ${y} ${x1} ${y+r}V${y+t-r}Q${x1} ${y+t} ${x1-d*r} ${y+t}H${x0}Z`}
+function vbar(x,w,y0,y1){const r=Math.min(4,Math.abs(y0-y1));return `M${x} ${y0}V${y1+r}Q${x} ${y1} ${x+r} ${y1}H${x+w-r}Q${x+w} ${y1} ${x+w} ${y1+r}V${y0}Z`}
+
+function champs(rs){const by={};for(const r of rs)(by[r.c]=by[r.c]||[]).push(r);
+  const list=Object.entries(by).filter(([,v])=>v.length>=3).sort((a,b)=>b[1].length-a[1].length).slice(0,10);
+  if(!list.length)return put("champs",none());
+  const W=wide("champs"),row=30,L=138,mid=L+(W-L-20)/2,half=(W-L-20)/2-34,H=list.length*row+8,g=svg(W,H,"Процент побед по чемпионам");
+  list.forEach(([name,v],i)=>{const y=i*row+7,p=wr(v),x=mid+(p-.5)*2*half,m=s("g",{class:"m"});
+    m.append(s("text",{x:0,y:y+12,class:"k"},name),s("text",{x:L-8,y:y+12,"text-anchor":"end"},wl(v)));
+    if(Math.abs(p-.5)>.004)m.append(s("path",{class:"mark",d:hbar(mid,x,y,16),fill:p>=.5?"var(--s1)":"var(--neg)"}));
+    m.append(s("text",{x:p>=.5?x+6:x-6,y:y+12,"text-anchor":p>=.5?"start":"end",class:"k"},pct(p)));
+    const hit=s("rect",{class:"hit",x:0,y:y-6,width:W,height:row});
+    hover(hit,`${name}: ${pct(p)} побед`,`${wl(v)}, KDA ${((avg(v,r=>r.k)+avg(v,r=>r.a))/Math.max(1,avg(v,r=>r.d))).toFixed(1)}, фарм ${avg(v,r=>r.cs).toFixed(1)} в минуту`);
+    m.append(hit);g.append(m)});
+  g.append(s("line",{x1:mid,x2:mid,y1:0,y2:H,stroke:"var(--axis)"}));
+  put("champs",g,table(["Чемпион","Игры","Победы","KDA","Фарм/мин","Обзор/мин","Золото к 10-й"],list.map(([n,v])=>[n,v.length,pct(wr(v)),
+    ((avg(v,r=>r.k)+avg(v,r=>r.a))/Math.max(1,avg(v,r=>r.d))).toFixed(1),avg(v,r=>r.cs).toFixed(1),avg(v,r=>r.v).toFixed(1),
+    avg(v,r=>r.g10)===null?"—":Math.round(avg(v,r=>r.g10))])))}
+
+function costs(rs){const list=[];
+  for(const k in DATA.problems){const a=rs.filter(r=>r.t.includes(k)),b=rs.filter(r=>!r.t.includes(k));
+    if(a.length>=5&&b.length>=5)list.push({n:DATA.problems[k],a,b,gap:wr(b)-wr(a)})}
+  list.sort((x,y)=>y.gap-x.gap);const top=list.slice(0,9);
+  if(!top.length)return put("cost",none());
+  const W=wide("cost"),row=31,L=196,R=W-16,X=p=>L+p*(R-L),H=top.length*row+26,g=svg(W,H,"Процент побед с ошибкой и без неё");
+  for(const p of [0,.25,.5,.75,1])g.append(s("line",{x1:X(p),x2:X(p),y1:0,y2:H-22,stroke:"var(--grid)"}),s("text",{x:X(p),y:H-6,"text-anchor":"middle"},pct(p)));
+  top.forEach((q,i)=>{const y=i*row+15,a=wr(q.a),b=wr(q.b),m=s("g",{class:"m"});
+    m.append(s("text",{x:0,y:y+4,class:"k"},q.n),s("line",{x1:X(a),x2:X(b),y1:y,y2:y,stroke:"var(--axis)","stroke-width":2}),
+      s("circle",{class:"mark",cx:X(b),cy:y,r:6,fill:"var(--s1-soft)",stroke:"var(--surface)","stroke-width":2}),
+      s("circle",{class:"mark",cx:X(a),cy:y,r:6,fill:"var(--s1)",stroke:"var(--surface)","stroke-width":2}));
+    const hit=s("rect",{class:"hit",x:0,y:y-15,width:W,height:row});
+    hover(hit,`${q.n}: ${pct(a)} против ${pct(b)}`,`с ошибкой — ${wl(q.a)}, без неё — ${wl(q.b)}`);m.append(hit);g.append(m)});
+  const lg=h("div",{class:"legend"});
+  for(const [c,t] of [["var(--s1)","с ошибкой"],["var(--s1-soft)","без ошибки"]]){const i=h("i");i.style.background=c;lg.append(h("span",{},i,t))}
+  put("cost",lg,g,table(["Ошибка","Игр с ней","Победы с ней","Победы без неё"],list.map(q=>[q.n,q.a.length,pct(wr(q.a)),pct(wr(q.b))])))}
+
+function form(rs){const n=20;if(rs.length<n+5)return put("form",none(`Для графика нужно хотя бы ${n+5} игр.`));
+  const pts=[];for(let i=n;i<=rs.length;i++)pts.push({p:wr(rs.slice(i-n,i)),r:rs[i-1],i});
+  const W=wide("form"),H=220,L=44,R=W-54,T=10,B=H-28,X=i=>L+i/(pts.length-1)*(R-L),Y=p=>B-p*(B-T),g=svg(W,H,"Процент побед за последние 20 игр");
+  for(const p of [0,.25,.75,1])g.append(s("line",{x1:L,x2:R,y1:Y(p),y2:Y(p),stroke:"var(--grid)"}),s("text",{x:L-8,y:Y(p)+4,"text-anchor":"end"},pct(p)));
+  g.append(s("line",{x1:L,x2:R,y1:Y(.5),y2:Y(.5),stroke:"var(--ink2)","stroke-width":1.5,"stroke-dasharray":"6 4"}),s("text",{x:L-8,y:Y(.5)+4,"text-anchor":"end"},"50%"));
+  const day=r=>new Date(r.ts).toLocaleDateString("ru-RU",{day:"numeric",month:"short"});
+  for(const k of [0,.25,.5,.75,1]){const j=Math.round(k*(pts.length-1));g.append(s("text",{x:X(j),y:H-6,"text-anchor":k===0?"start":k===1?"end":"middle"},day(pts[j].r)))}
+  g.append(s("path",{d:"M"+pts.map((q,i)=>X(i).toFixed(1)+" "+Y(q.p).toFixed(1)).join("L"),fill:"none",stroke:"var(--s1)","stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round"}));
+  const last=pts[pts.length-1];g.append(s("circle",{cx:X(pts.length-1),cy:Y(last.p),r:5,fill:"var(--s1)",stroke:"var(--surface)","stroke-width":2}),
+    s("text",{x:X(pts.length-1)+10,y:Y(last.p)+4,class:"k"},pct(last.p)));
+  const cross=s("line",{y1:T,y2:B,stroke:"var(--axis)",opacity:0}),dot=s("circle",{r:5,fill:"var(--s1)",stroke:"var(--surface)","stroke-width":2,opacity:0});
+  const hit=s("rect",{class:"hit",x:L,y:T,width:R-L,height:B-T,tabindex:0,"aria-label":"График формы, стрелки влево и вправо — по играм"});let cur=pts.length-1;
+  const at=(i,x,y)=>{cur=Math.max(0,Math.min(pts.length-1,i));const q=pts[cur];cross.setAttribute("x1",X(cur));cross.setAttribute("x2",X(cur));cross.setAttribute("opacity",1);
+    dot.setAttribute("cx",X(cur));dot.setAttribute("cy",Y(q.p));dot.setAttribute("opacity",1);showTip(x,y,pct(q.p)+" побед",`20 игр до ${day(q.r)}: ${wl(rs.slice(q.i-n,q.i))}`)};
+  const off=()=>{hideTip();cross.setAttribute("opacity",0);dot.setAttribute("opacity",0)};
+  hit.addEventListener("pointermove",e=>{const b=hit.getBoundingClientRect();at(Math.round((e.clientX-b.left)/b.width*(pts.length-1)),e.clientX,e.clientY)});
+  hit.addEventListener("pointerleave",off);hit.addEventListener("blur",off);
+  hit.addEventListener("keydown",e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(d){e.preventDefault();const b=hit.getBoundingClientRect();at(cur+d,b.left+b.width*Math.max(0,cur+d)/pts.length,b.top+40)}});
+  g.append(cross,dot,hit);
+  const step=Math.max(1,Math.floor(pts.length/12));
+  put("form",g,table(["Дата","Победы за 20 игр"],pts.filter((_,i)=>i%step===0||i===pts.length-1).map(q=>[day(q.r),pct(q.p)])))}
+
+function columns(id,groups,label){const ok=groups.filter(q=>q.v.length);if(ok.length<2)return put(id,none());
+  const W=wide(id),H=210,L=40,R=W-8,T=18,B=H-42,Y=p=>B-p*(B-T),bw=(R-L)/ok.length,g=svg(W,H,label);
+  for(const p of [0,.25,.75,1])g.append(s("line",{x1:L,x2:R,y1:Y(p),y2:Y(p),stroke:p?"var(--grid)":"var(--axis)"}),s("text",{x:L-7,y:Y(p)+4,"text-anchor":"end"},pct(p)));
+  const labels=[];ok.forEach((q,i)=>{const x=L+i*bw,p=wr(q.v),w=Math.min(24,bw*.6),m=s("g",{class:"m"}),cx=x+bw/2;
+    m.append(s("path",{class:"mark",d:vbar(cx-w/2,w,B,Math.min(B-1,Y(p))),fill:"var(--s1)",opacity:q.v.length<10?.45:1}),
+      s("text",{x:cx,y:B+17,"text-anchor":"middle"},q.n),
+      s("text",{x:cx,y:B+33,"text-anchor":"middle"},wl(q.v)));
+    labels.push(s("text",{x:cx,y:Y(p)-6,"text-anchor":"middle",class:"k",style:"pointer-events:none"},pct(p)));
+    const hit=s("rect",{class:"hit",x,y:T,width:bw,height:H-T});hover(hit,`${q.n}: ${pct(p)} побед`,`${wl(q.v)}${q.v.length<10?" — мало игр, может быть случайностью":""}`);m.append(hit);g.append(m)});
+  g.append(s("line",{x1:L,x2:R,y1:Y(.5),y2:Y(.5),stroke:"var(--ink2)","stroke-width":1.5,"stroke-dasharray":"6 4"}),s("text",{x:L-7,y:Y(.5)+4,"text-anchor":"end"},"50%"),...labels);
+  put(id,g,table(["Группа","Игры","Победы"],ok.map(q=>[q.n,q.v.length,pct(wr(q.v))])))}
+const hourGroups=rs=>[["0–6",0,6],["6–12",6,12],["12–15",12,15],["15–18",15,18],["18–21",18,21],["21–24",21,24]].map(([n,a,b])=>({n,v:rs.filter(r=>{const x=new Date(r.ts).getHours();return x>=a&&x<b})}));
+const sesGroups=rs=>[["1–2",1,2],["3–4",3,4],["5–7",5,7],["8 и дальше",8,99]].map(([n,a,b])=>({n,v:rs.filter(r=>r.s>=a&&r.s<=b)}));
+
+function deaths(rs){const N=15,S=15000,c=Array.from({length:N*N},()=>({n:0,e:0,o:0}));let total=0,own=0;
+  for(const r of rs)for(let [t,x,y,,f] of r.dth||[]){if(r.sd===200){x=S-x;y=S-y}
+    const q=c[Math.min(N-1,Math.max(0,Math.floor(y/S*N)))*N+Math.min(N-1,Math.max(0,Math.floor(x/S*N)))];q.n++;total++;if(t<600)q.e++;if(f&4)q.o++;if(x+y<S)own++}
+  if(total<20)return put("map",none());
+  const W=Math.min(460,wide("map")),k=W/N,max=Math.max(...c.map(q=>q.n)),g=svg(W,W,"Карта смертей");
+  g.append(s("rect",{width:W,height:W,rx:8,fill:"var(--map)"}));
+  const P=(x,y)=>[(x/S*W).toFixed(0),(W-y/S*W).toFixed(0)];
+  const line=pts=>s("path",{d:"M"+pts.map(p=>P(...p).join(" ")).join("L"),fill:"none",stroke:"var(--axis)","stroke-width":2,"stroke-linejoin":"round"});
+  const mix=v=>`color-mix(in srgb,rgb(var(--heat1)) ${Math.round(100*v)}%,rgb(var(--heat0)))`;
+  c.forEach((q,i)=>{if(!q.n)return;const x=i%N,y=Math.floor(i/N),m=s("g",{class:"m"});
+    const cell=s("rect",{class:"mark",x:x*k+1,y:W-(y+1)*k+1,width:k-2,height:k-2,rx:3,style:"fill:"+mix(Math.sqrt(q.n/max))});
+    hover(cell,`${q.n} ${word(q.n,"смерть","смерти","смертей")}`,`до 10-й минуты — ${q.e}, прямо перед объектом врага — ${q.o}`);m.append(cell);g.append(m)});
+  const lanes=s("g",{opacity:.55,style:"pointer-events:none"});lanes.append(line([[1500,1500],[1100,12200],[2800,13900],[13400,13700]]),line([[1500,1500],[12200,1100],[13900,2800],[13500,13400]]),line([[1500,1500],[13400,13400]]),
+    s("path",{d:"M"+P(2500,12300).join(" ")+"L"+P(12400,2600).join(" "),stroke:"var(--axis)","stroke-width":10,opacity:.35,"stroke-linecap":"round"}));
+  g.append(lanes);
+  const e=rs.reduce((a,r)=>a+(r.dth||[]).filter(d=>d[0]<600).length,0),o=rs.reduce((a,r)=>a+(r.dth||[]).filter(d=>d[4]&4).length,0),n=rs.filter(r=>r.dth).length;
+  put("map",g,table(["Смерти","Всего","За игру"],[["Все",total,(total/n).toFixed(1)],["До 10-й минуты",e,(e/n).toFixed(1)],["Перед объектом врага",o,(o/n).toFixed(1)],["На чужой половине",total-own,((total-own)/n).toFixed(1)]]))}
+
+function bans(){$("bans-sub").textContent=DATA.bans.length?`Для роли ${DATA.role}: частота пиков, матчап против твоих чемпионов, сила в мете и твой счёт`:"";
+  if(!DATA.bans.length)return put("bans",none("Нет связи с OP.GG — список банов появится при следующем запуске."));
+  const t=h("table");t.append(h("tr",{},h("th",{},"Чемпион"),h("th",{},"Почему")));
+  for(const b of DATA.bans)t.append(h("tr",{},h("td",{},b[0]),h("td",{},b[1])));put("bans",t)}
+
+function split(rs,f){const a=[],b=[];for(const r of rs){const x=f(r);if(x===true)a.push(r);else if(x===false)b.push(r)}return[a,b]}
+function sure(a,b){const n=a.length,m=b.length,p=(wr(a)*n+wr(b)*m)/(n+m);return Math.abs(wr(a)-wr(b))/Math.sqrt(p*(1-p)*(1/n+1/m)||1)}
+function findings(rs){const out=[],add=(a,b,good,bad)=>{if(a.length<12||b.length<12)return;const z=sure(a,b),d=wr(a)-wr(b);if(Math.abs(d)<.08)return;
+    out.push({z,text:d>0?good:bad,sub:`${wl(a)} против ${wl(b)}. ${z>=2.6?"Разница надёжная.":z>=1.64?"Похоже на закономерность.":"Пока может быть случайностью."}`})};
+  let [a,b]=split(rs,r=>r.od===null?null:r.od===0);add(a,b,`Без смертей перед объектами врага ты выигрываешь ${pct(wr(a))} игр, а если такая смерть есть — ${pct(wr(b))}. За минуту до дракона и Барона важнее всего быть живым.`,"");
+  [a,b]=split(rs,r=>r.e===null?null:r.e<=1);add(a,b,`Не больше одной смерти до 10-й минуты — ${pct(wr(a))} побед, две и больше — ${pct(wr(b))}.`,`Ранние смерти в этой выборке не мешают: ${pct(wr(a))} побед с одной и меньше против ${pct(wr(b))}.`);
+  [a,b]=split(rs,r=>r.g10===null?null:r.g10>=0);add(a,b,`Если к 10-й минуте ты не беднее оппонента — ${pct(wr(a))} побед, если отстаёшь — ${pct(wr(b))}.`,"");
+  const by={};for(const r of rs)(by[r.c]=by[r.c]||[]).push(r);const main=Object.entries(by).sort((x,y)=>y[1].length-x[1].length).slice(0,3).filter(x=>x[1].length>=8).map(x=>x[0]);
+  if(main.length){[a,b]=split(rs,r=>main.includes(r.c));add(a,b,`На основных чемпионах (${main.join(", ")}) — ${pct(wr(a))} побед, на остальных — ${pct(wr(b))}. Редкие пики обходятся дорого.`,`На основных чемпионах (${main.join(", ")}) — ${pct(wr(a))} побед, на остальных — ${pct(wr(b))}.`)}
+  [a,b]=split(rs,r=>r.fd===null?null:r.fd===1);add(a,b,`Первый дракон ваш — ${pct(wr(a))} побед, у врага — ${pct(wr(b))}.`,"");
+  [a,b]=split(rs,r=>r.s<8);add(a,b,`С восьмой игры подряд результат падает: ${pct(wr(b))} побед против ${pct(wr(a))} в начале сессии.`,"");
+  [a,b]=split(rs,r=>{const x=new Date(r.ts).getHours();return !(x<4)});add(a,b,`После полуночи ты выигрываешь ${pct(wr(b))} игр, в остальное время — ${pct(wr(a))}.`,"");
+  const list=out.filter(q=>q.text).sort((x,y)=>y.z-x.z).slice(0,6),ul=$("find");ul.textContent="";
+  if(!list.length)return ul.append(h("li",{},"Для выводов нужно больше игр: выбери другой период или роль."));
+  for(const q of list)ul.append(h("li",{},q.text,h("div",{class:"n"},q.sub)))}
+
+function kpis(rs){const lp=DATA.rank?{rank:DATA.rank}:[...DATA.games].reverse().find(r=>r.rank);const box=$("kpis");box.textContent="";
+  const t=(l,v,d)=>box.append(h("div",{class:"kpi"},h("div",{class:"l"},l),h("div",{class:"v"},v),h("div",{class:"d"},d||"\u00a0")));
+  t("Игр",String(rs.length),wl(rs));t("Побед",pct(wr(rs)),rs.length>=20?"последние 20: "+pct(wr(rs.slice(-20))):"");
+  t("KDA",((avg(rs,r=>r.k)+avg(rs,r=>r.a))/Math.max(1,avg(rs,r=>r.d))||0).toFixed(1),rs.length?`${avg(rs,r=>r.k).toFixed(1)} / ${avg(rs,r=>r.d).toFixed(1)} / ${avg(rs,r=>r.a).toFixed(1)}`:"");
+  const g=avg(rs,r=>r.g10);t("Золото к 10-й минуте",g===null?"—":(g>0?"+":"")+Math.round(g),"против оппонента");
+  if(lp)t("Ранг",lp.rank,lp.ts?"после игры "+new Date(lp.ts).toLocaleDateString("ru-RU",{day:"numeric",month:"short"}):"сейчас")}
+
+let days=0,role="";
+function draw(){const from=days?DATA.now-days*864e5:0,rs=DATA.games.filter(r=>r.ts>=from&&(!role||r.r===role));
+  $("period").textContent=rs.length?`${games(rs.length)} на Ущелье: ${new Date(rs[0].ts).toLocaleDateString("ru-RU")} — ${new Date(rs[rs.length-1].ts).toLocaleDateString("ru-RU")}`:"За этот период игр нет";
+  kpis(rs);findings(rs);champs(rs);costs(rs);form(rs);columns("hours",hourGroups(rs),"Процент побед по времени суток");columns("session",sesGroups(rs),"Процент побед по номеру игры в сессии");deaths(rs);bans()}
+function seg(id,opts,get,set){const box=$(id);for(const [v,t] of opts){const b=h("button",{"aria-pressed":String(get()===v)},t);
+  b.onclick=()=>{set(v);[...box.children].forEach(x=>x.setAttribute("aria-pressed",String(x===b)));draw()};box.append(b)}}
+seg("f-days",[[7,"7 дней"],[30,"30 дней"],[90,"90 дней"],[0,"Всё время"]],()=>days,v=>days=v);
+const roles=[...new Set(DATA.games.map(r=>r.r))].map(r=>[r,DATA.games.filter(x=>x.r===r).length]).filter(x=>x[1]>=10).sort((a,b)=>b[1]-a[1]);
+role=roles.length?roles[0][0]:"";
+seg("f-role",[...roles.map(([r])=>[r,DATA.roles[r]||r]),["","Все роли"]],()=>role,v=>role=v);
+draw();
+let timer,width=innerWidth;addEventListener("resize",()=>{if(innerWidth===width)return;width=innerWidth;clearTimeout(timer);timer=setTimeout(draw,150)});
+</script>
+</body>
+</html>
